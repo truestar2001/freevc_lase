@@ -41,7 +41,8 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--audio-root", type=str, required=True)
     parser.add_argument("--output", type=str, required=True)
-    parser.add_argument("--ext", type=str, default="wav")
+    parser.add_argument("--ext", type=str, default="m4a,wav",
+                        help="Comma-separated audio extensions to scan (e.g. 'm4a' or 'm4a,wav').")
     parser.add_argument("--valid-per-speaker", type=int, default=0,
                         help="If >0, hold out this many utterances per speaker for validation.")
     parser.add_argument("--train-output", type=str, default=None)
@@ -53,9 +54,14 @@ def main() -> None:
     out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
+    exts = [e.strip().lstrip(".").lower() for e in args.ext.split(",") if e.strip()]
+    audio_files = []
+    for e in exts:
+        audio_files.extend(audio_root.rglob(f"*.{e}"))
+
     entries = []
     n_skipped = 0
-    for wav_path in sorted(audio_root.rglob(f"*.{args.ext}")):
+    for wav_path in sorted(audio_files):
         rel_parts = wav_path.relative_to(audio_root).parts
         speaker_id, video_id = parse_speaker_video((str(audio_root.name),) + rel_parts)
         if speaker_id is None:

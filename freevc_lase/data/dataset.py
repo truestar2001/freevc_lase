@@ -23,7 +23,10 @@ from .manifest import load_manifest
 
 
 def load_audio_16k_mono(path: str, target_sr: int = 16000) -> torch.Tensor:
-    wav, sr = torchaudio.load(path)  # [C, T] float in [-1, 1]
+    # .wav -> soundfile; compressed (.m4a/aac, .mp3, ...) -> ffmpeg backend
+    # (requires system FFmpeg/libav, which torchaudio dlopens).
+    backend = "soundfile" if Path(path).suffix.lower() == ".wav" else "ffmpeg"
+    wav, sr = torchaudio.load(path, backend=backend)  # [C, T] float in [-1, 1]
     if wav.size(0) > 1:
         wav = wav.mean(dim=0, keepdim=True)
     if sr != target_sr:
