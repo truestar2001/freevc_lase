@@ -1,0 +1,9 @@
+{
+  "base": "base.json",
+  "train": {
+    "stage": "stage1",
+    "exp": "exp1",
+    "out_dir": "outputs/stage1_exp1",
+    "speaker_classification": false
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "base": "base.json",
+  "train": {
+    "stage": "stage2",
+    "exp": "exp1",
+    "out_dir": "outputs/stage2_exp1",
+    "log_interval": 100,
+    "save_interval": 5000
+  },
+  "stage2": {
+    "init_ckpt": "outputs/stage1_exp1/checkpoints/step_00900000.pt",
+    "n_speakers": 8,
+    "n_utts_per_speaker": 2,
+    "num_batches": null,
+    "lr": 1e-4,
+    "weight_decay": 0.0,
+    "temperature": 0.07,
+    "queue_size": 8192,
+    "momentum": 0.999,
+    "c_supcon": 1.0,
+    "c_recon": 1.0,
+    "use_identity": true,
+    "use_cross": true,
+    "max_steps": 100000
+  }
+}

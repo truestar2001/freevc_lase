@@ -1,0 +1,10 @@
+torch
+torchaudio
+numpy
+scipy
+librosa
+soundfile
+tqdm
+# For language pseudo-labeling (scripts/lang_pseudo_label.py):
+speechbrain
+huggingface_hub
