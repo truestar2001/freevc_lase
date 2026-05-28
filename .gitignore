@@ -15,5 +15,8 @@ outputs/
 # Data / generated manifests
 data/manifests/*.jsonl
 
+# Tooling state
+.omc/
+
 # Misc
 .DS_Store

@@ -30,6 +30,7 @@ from .common import (
     wav_to_mel,
 )
 from ..models import MultiPeriodDiscriminator
+from ..speaker.classifier import SpeakerClassifier
 
 
 def _trainable(params):
@@ -82,7 +83,15 @@ def train_stage1(hps: HParams) -> None:
 
     spk_classifier = None
     if use_spk_cls:
-        spk_classifier = torch.nn.Linear(hps.model.gin_channels, num_speakers).to(device)
+        spk_classifier = SpeakerClassifier(
+            embed_dim=hps.model.gin_channels,
+            num_classes=num_speakers,
+            hidden_dim=hps.train.get("spk_cls_hidden_dim", 256),
+            num_hidden_layers=hps.train.get("spk_cls_num_hidden_layers", 2),
+            margin=hps.train.get("spk_cls_margin", 0.2),
+            scale=hps.train.get("spk_cls_scale", 30.0),
+            dropout=hps.train.get("spk_cls_dropout", 0.0),
+        ).to(device)
 
     g_params = _trainable(net_g.parameters())
     if spk_classifier is not None:
@@ -150,7 +159,7 @@ def train_stage1(hps: HParams) -> None:
                     loss_gen, _ = generator_loss(y_d_hat_g)
                     loss_spk = y.new_tensor(0.0)
                     if spk_classifier is not None:
-                        logits = spk_classifier(g.squeeze(-1))
+                        logits = spk_classifier(g.squeeze(-1).float(), speaker_label)
                         loss_spk = F.cross_entropy(logits, speaker_label) * c_spk
                     loss_gen_all = loss_gen + loss_fm + loss_mel + loss_kl + loss_spk
             optim_g.zero_grad()

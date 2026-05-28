@@ -71,6 +71,11 @@
     "num_workers": 8,
     "clip_grad_norm": 5.0,
     "speaker_classification": false,
-    "c_spk_cls": 1.0
+    "c_spk_cls": 1.0,
+    "spk_cls_hidden_dim": 256,
+    "spk_cls_num_hidden_layers": 2,
+    "spk_cls_margin": 0.2,
+    "spk_cls_scale": 30.0,
+    "spk_cls_dropout": 0.0
   }
 }

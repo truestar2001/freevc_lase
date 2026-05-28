@@ -1,10 +1,31 @@
-torch
-torchaudio
-numpy
-scipy
-librosa
-soundfile
-tqdm
-# For language pseudo-labeling (scripts/lang_pseudo_label.py):
-speechbrain
-huggingface_hub
+# FreeVC-LASE environment — GPU build for CUDA 12.8.
+# Install (uv):   uv venv --python 3.9 && uv pip install -r requirements.txt
+# Install (pip):  pip install -r requirements.txt
+#
+# torch/torchaudio cu128 wheels automatically pull the matching nvidia-cuda-*
+# runtime libraries (cudnn, cublas, etc.) as dependencies — no separate CUDA
+# toolkit install needed, only an NVIDIA driver supporting CUDA 12.8.
+# Versions below were resolved/validated together on Python 3.9.
+
+--extra-index-url https://download.pytorch.org/whl/cu128
+
+# --- Deep learning (GPU, CUDA 12.8) ---
+torch==2.8.0+cu128
+torchaudio==2.8.0+cu128
+
+# --- Audio / scientific stack (training + dataset) ---
+numpy==2.0.2
+scipy==1.13.1
+librosa==0.11.0
+numba==0.60.0
+llvmlite==0.43.0
+soundfile==0.13.1
+audioread==3.1.0
+soxr==1.1.0
+pooch==1.9.0
+
+# --- Language pseudo-labeling (scripts/lang_pseudo_label.py, VoxLingua107) ---
+speechbrain==1.1.0
+huggingface_hub==1.8.0
+hyperpyyaml==1.2.3
+sentencepiece==0.2.1
