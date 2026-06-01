@@ -18,5 +18,12 @@ data/manifests/*.jsonl
 # Tooling state
 .omc/
 
+# Pretrained model weights
+pretrained/
+
+# W&B run data and run-ID cache
+wandb/
+.wandb_run_id
+
 # Misc
 .DS_Store

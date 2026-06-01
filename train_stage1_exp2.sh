@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # stage1_exp2: stage1_exp1 + speaker classification loss.
-GPU_IDS="0"
+GPU_IDS="2"
 CONFIG="configs/stage1_exp2.json"
 
 cd "$(dirname "$0")"

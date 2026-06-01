@@ -1,0 +1,11 @@
+{
+  "base": "base.json",
+  "train": {
+    "stage": "stage1",
+    "exp": "exp3",
+    "out_dir": "outputs/stage1_exp3",
+    "speaker_classification": true,
+    "c_spk_cls": 1.0,
+    "spk_cls_num_hidden_layers": 0
+  }
+}

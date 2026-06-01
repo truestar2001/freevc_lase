@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # stage1_exp1: cold-start FreeVC with frozen ECAPA + trainable adapter.
-GPU_IDS="0"
+GPU_IDS="1"
 CONFIG="configs/stage1_exp1.json"
 
 cd "$(dirname "$0")"

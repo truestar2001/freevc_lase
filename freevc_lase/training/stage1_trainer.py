@@ -10,10 +10,12 @@ trained from scratch.
 
 import os
 from pathlib import Path
+from typing import Optional
 
 import torch
 import torch.nn.functional as F
-from torch.cuda.amp import autocast, GradScaler
+import wandb
+from torch.amp import autocast, GradScaler
 from torch.utils.data import DataLoader
 
 from .. import commons
@@ -31,10 +33,37 @@ from .common import (
 )
 from ..models import MultiPeriodDiscriminator
 from ..speaker.classifier import SpeakerClassifier
+from .wandb_utils import init_wandb, log_val_samples
+from .sv_eval import run_sv_eval
 
 
 def _trainable(params):
     return [p for p in params if p.requires_grad]
+
+
+def _find_latest_checkpoint(out_dir: Path) -> Optional[Path]:
+    ckpts = sorted((out_dir / "checkpoints").glob("step_*.pt"))
+    return ckpts[-1] if ckpts else None
+
+
+def _load_checkpoint(
+    path: Path,
+    net_g, net_d, optim_g, optim_d,
+    scheduler_g, scheduler_d,
+    spk_classifier,
+) -> int:
+    payload = torch.load(path, map_location="cpu")
+    net_g.load_state_dict(payload["net_g"])
+    net_d.load_state_dict(payload["net_d"])
+    optim_g.load_state_dict(payload["optim_g"])
+    optim_d.load_state_dict(payload["optim_d"])
+    if "scheduler_g" in payload:
+        scheduler_g.load_state_dict(payload["scheduler_g"])
+    if "scheduler_d" in payload:
+        scheduler_d.load_state_dict(payload["scheduler_d"])
+    if spk_classifier is not None and "spk_classifier" in payload:
+        spk_classifier.load_state_dict(payload["spk_classifier"])
+    return payload["global_step"]
 
 
 def train_stage1(hps: HParams) -> None:
@@ -103,7 +132,7 @@ def train_stage1(hps: HParams) -> None:
                                 betas=hps.train.betas, eps=hps.train.eps)
     scheduler_g = torch.optim.lr_scheduler.ExponentialLR(optim_g, gamma=hps.train.lr_decay)
     scheduler_d = torch.optim.lr_scheduler.ExponentialLR(optim_d, gamma=hps.train.lr_decay)
-    scaler = GradScaler(enabled=hps.train.get("fp16_run", True) and device.type == "cuda")
+    scaler = GradScaler('cuda', enabled=hps.train.get("fp16_run", True) and device.type == "cuda")
 
     segment_size = hps.train.segment_size
     hop = hps.data.hop_length
@@ -114,14 +143,31 @@ def train_stage1(hps: HParams) -> None:
     max_steps = hps.train.get("max_steps", 900000)
     log_interval = hps.train.get("log_interval", 200)
     save_interval = hps.train.get("save_interval", 10000)
+    val_interval = hps.train.get("val_interval", save_interval)
 
+    # Resume from the latest checkpoint if one exists.
     global_step = 0
+    start_epoch = 0
+    latest_ckpt = _find_latest_checkpoint(out_dir)
+    if latest_ckpt:
+        global_step = _load_checkpoint(
+            latest_ckpt, net_g, net_d, optim_g, optim_d,
+            scheduler_g, scheduler_d, spk_classifier,
+        )
+        start_epoch = global_step // max(1, len(train_loader))
+        print(f"[stage1] resumed from {latest_ckpt.name}  step={global_step}  epoch≈{start_epoch}")
+    else:
+        print("[stage1] no checkpoint found – training from scratch")
+
+    # Init wandb AFTER checkpoint load so we know resume_step for fork_from.
+    init_wandb(hps, out_dir, resume_step=global_step)
+
     net_g.train()
     net_d.train()
     if spk_classifier is not None:
         spk_classifier.train()
 
-    for epoch in range(hps.train.get("epochs", 10000)):
+    for epoch in range(start_epoch, hps.train.get("epochs", 10000)):
         for batch in train_loader:
             wav = batch["wav"].to(device, non_blocking=True)
             ref_wav = batch["ref_wav"].to(device, non_blocking=True)
@@ -130,19 +176,22 @@ def train_stage1(hps: HParams) -> None:
             c, spec, wav_cropped = compute_content_and_spec(hps, wavlm, wav)
             mel = spec_to_mel(hps, spec)
 
-            with autocast(enabled=scaler.is_enabled()):
+            with autocast('cuda', enabled=scaler.is_enabled()):
                 y_hat, ids_slice, z_mask, (z, z_p, m_p, logs_p, m_q, logs_q), g = net_g(
                     c, spec, ref_wav
                 )
                 y_mel = commons.slice_segments(mel, ids_slice, segment_frames)
-                y_hat_mel = wav_to_mel(hps, y_hat.squeeze(1))
+                # Compute STFT-based mel in fp32: cuFFT rejects non-power-of-two
+                # n_fft (1280) under half precision, so keep it out of AMP.
+                with autocast('cuda', enabled=False):
+                    y_hat_mel = wav_to_mel(hps, y_hat.squeeze(1).float())
                 y = commons.slice_segments(
                     wav_cropped.unsqueeze(1), ids_slice * hop, segment_size
                 )
 
                 # Discriminator
                 y_d_hat_r, y_d_hat_g, _, _ = net_d(y, y_hat.detach())
-                with autocast(enabled=False):
+                with autocast('cuda', enabled=False):
                     loss_disc, _, _ = discriminator_loss(y_d_hat_r, y_d_hat_g)
             optim_d.zero_grad()
             scaler.scale(loss_disc).backward()
@@ -150,9 +199,9 @@ def train_stage1(hps: HParams) -> None:
             commons.clip_grad_value_(net_d.parameters(), None)
             scaler.step(optim_d)
 
-            with autocast(enabled=scaler.is_enabled()):
+            with autocast('cuda', enabled=scaler.is_enabled()):
                 y_d_hat_r, y_d_hat_g, fmap_r, fmap_g = net_d(y, y_hat)
-                with autocast(enabled=False):
+                with autocast('cuda', enabled=False):
                     loss_mel = F.l1_loss(y_mel, y_hat_mel) * c_mel
                     loss_kl = kl_loss(z_p, logs_q, m_p, logs_p, z_mask) * c_kl
                     loss_fm = feature_loss(fmap_r, fmap_g)
@@ -177,13 +226,47 @@ def train_stage1(hps: HParams) -> None:
                     f"fm={loss_fm.item():.3f} gen={loss_gen.item():.3f} "
                     f"disc={loss_disc.item():.3f} spk={float(loss_spk):.3f} lr={lr:.6f}"
                 )
+                wandb.log(
+                    {
+                        "train/loss_mel":       loss_mel.item(),
+                        "train/loss_kl":        loss_kl.item(),
+                        "train/loss_fm":        loss_fm.item(),
+                        "train/loss_gen":       loss_gen.item(),
+                        "train/loss_disc":      loss_disc.item(),
+                        "train/loss_spk":       float(loss_spk),
+                        "train/loss_gen_total": loss_gen_all.item(),
+                        "train/lr":             lr,
+                    },
+                    step=global_step,
+                )
+
+            if global_step % val_interval == 0 and global_step > 0:
+                try:
+                    log_val_samples(hps, wavlm, net_g, device, global_step)
+                except Exception as e:
+                    print(f"[stage1] wandb audio validation failed: {e}")
+                finally:
+                    net_g.train()
+                    net_d.train()
+                    if spk_classifier is not None:
+                        spk_classifier.train()
+
+                try:
+                    run_sv_eval(hps, net_g, device, global_step)
+                except Exception as e:
+                    print(f"[stage1] sv_eval failed: {e}")
+                finally:
+                    net_g.train()
+                    net_d.train()
+                    if spk_classifier is not None:
+                        spk_classifier.train()
 
             if global_step % save_interval == 0 and global_step > 0:
-                _save(out_dir, global_step, net_g, net_d, optim_g, optim_d, spk_classifier, hps)
+                _save(out_dir, global_step, net_g, net_d, optim_g, optim_d, scheduler_g, scheduler_d, spk_classifier, hps)
 
             global_step += 1
             if global_step >= max_steps:
-                _save(out_dir, global_step, net_g, net_d, optim_g, optim_d, spk_classifier, hps)
+                _save(out_dir, global_step, net_g, net_d, optim_g, optim_d, scheduler_g, scheduler_d, spk_classifier, hps)
                 print(f"[stage1] done at max_steps={max_steps}")
                 return
 
@@ -191,13 +274,16 @@ def train_stage1(hps: HParams) -> None:
         scheduler_d.step()
 
 
-def _save(out_dir, step, net_g, net_d, optim_g, optim_d, spk_classifier, hps) -> None:
+def _save(out_dir, step, net_g, net_d, optim_g, optim_d, scheduler_g, scheduler_d,
+          spk_classifier, hps) -> None:
     payload = {
         "global_step": step,
         "net_g": net_g.state_dict(),
         "net_d": net_d.state_dict(),
         "optim_g": optim_g.state_dict(),
         "optim_d": optim_d.state_dict(),
+        "scheduler_g": scheduler_g.state_dict(),
+        "scheduler_d": scheduler_d.state_dict(),
         "config": hps.to_dict(),
     }
     if spk_classifier is not None:

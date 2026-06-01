@@ -5,10 +5,14 @@
     "exp": "exp1",
     "out_dir": "outputs/stage2_exp1",
     "log_interval": 100,
-    "save_interval": 5000
+    "save_interval": 5000,
+    "speaker_classification": true,
+    "spk_cls_num_hidden_layers": 0,
+    "sv_trial_list": "/shared/NAS_HDD/yoon/lase/voxceleb1/trial_list/vox1-b_trial_list.txt",
+    "sv_audio_dir": "/shared/NAS_HDD/yoon/lase/voxceleb1/data"
   },
   "stage2": {
-    "init_ckpt": "outputs/stage1_exp1/checkpoints/step_00900000.pt",
+    "init_ckpt": "outputs/stage1_exp2/checkpoints/step_00200000.pt",
     "n_speakers": 8,
     "n_utts_per_speaker": 2,
     "num_batches": null,
